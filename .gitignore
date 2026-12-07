@@ -1,0 +1,22 @@
+# Gradle & Build outputs
+.gradle/
+.kotlin/
+build/
+app/build/
+captures/
+.cxx/
+
+# Local environment & IDE files
+local.properties
+.idea/
+*.iml
+.navigation/
+.DS_Store
+
+# Keystores & secrets
+*.jks
+*.keystore
+
+# Keep packaged release APKs in releases/
+!releases/
+!releases/*.apk
