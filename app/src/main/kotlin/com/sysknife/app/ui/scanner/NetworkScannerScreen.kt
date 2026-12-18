@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.NetworkPing
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radar
@@ -43,19 +44,16 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.sysknife.app.domain.DiscoveredDevice
 import com.sysknife.app.domain.NetworkInfoProvider
@@ -64,26 +62,25 @@ import com.sysknife.app.domain.RemoteProtocol
 import com.sysknife.app.domain.SavedHost
 import com.sysknife.app.domain.ScanScopeMode
 import com.sysknife.app.domain.SubnetCalculator
-import com.sysknife.app.domain.ThemeMode
+import com.sysknife.app.ui.WorkspaceViewModel
+import com.sysknife.app.ui.components.NewTaskActionButton
 import com.sysknife.app.ui.components.SectionHeader
 import com.sysknife.app.ui.components.SysCard
 import com.sysknife.app.ui.components.ToolTopBar
 import com.sysknife.app.ui.components.copyToClipboard
 import com.sysknife.app.ui.components.shareTextAsFile
+import com.sysknife.app.ui.theme.LocalHoloTokens
 import com.sysknife.app.ui.theme.MonoCodeStyle
-import com.sysknife.app.ui.theme.SysKnifeTheme
 import com.sysknife.app.ui.theme.TerminalCoral
 import com.sysknife.app.ui.theme.TerminalEmerald
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NetworkScannerScreen(
+  workspace: WorkspaceViewModel,
   scanTimeoutMs: Int,
   scanConcurrency: Int,
+  defaultDnsServer: String,
   showBackButton: Boolean = true,
   onSaveToHosts: (SavedHost) -> Unit,
   onOpenRemote: (address: String, protocol: RemoteProtocol) -> Unit,
@@ -92,14 +89,12 @@ fun NetworkScannerScreen(
   onBack: () -> Unit,
 ) {
   val context = LocalContext.current
-  val scope = rememberCoroutineScope()
-
   val localSnapshot = remember { NetworkInfoProvider.readSnapshot(context) }
+
   val detectedCidr =
     remember(localSnapshot) {
       val safePrefix = localSnapshot.primaryPrefix.coerceIn(22, 30)
-      val info = SubnetCalculator.calculate(localSnapshot.primaryIpv4, safePrefix)
-      info?.cidrNotation ?: "192.168.1.0/24"
+      SubnetCalculator.calculate(localSnapshot.primaryIpv4, safePrefix)?.cidrNotation ?: "192.168.1.0/24"
     }
   val defaultRangeStart =
     remember(detectedCidr) {
@@ -112,85 +107,47 @@ fun NetworkScannerScreen(
       if (parts.size == 4) "${parts[0]}.${parts[1]}.${parts[2]}.50" else "192.168.1.50"
     }
 
-  var scopeMode by remember { mutableStateOf(ScanScopeMode.LOCAL) }
-  var cidrInput by remember { mutableStateOf(detectedCidr) }
-  var rangeStart by remember { mutableStateOf(defaultRangeStart) }
-  var rangeEnd by remember { mutableStateOf(defaultRangeEnd) }
+  LaunchedEffect(detectedCidr) {
+    workspace.initScannerDefaultsIfEmpty(detectedCidr, defaultRangeStart, defaultRangeEnd)
+  }
 
   val targets =
-    remember(scopeMode, detectedCidr, cidrInput, rangeStart, rangeEnd) {
-      when (scopeMode) {
+    remember(workspace.scannerScopeMode, detectedCidr, workspace.scannerCidrInput, workspace.scannerRangeStart, workspace.scannerRangeEnd) {
+      when (workspace.scannerScopeMode) {
         ScanScopeMode.LOCAL -> NetworkScannerEngine.expandCidr(detectedCidr)
-        ScanScopeMode.CIDR -> NetworkScannerEngine.expandCidr(cidrInput)
-        ScanScopeMode.RANGE -> NetworkScannerEngine.expandIpRange(rangeStart, rangeEnd)
+        ScanScopeMode.CIDR -> NetworkScannerEngine.expandCidr(workspace.scannerCidrInput)
+        ScanScopeMode.RANGE -> NetworkScannerEngine.expandIpRange(workspace.scannerRangeStart, workspace.scannerRangeEnd)
       }
     }
 
   val activeScopeLabel =
-    when (scopeMode) {
+    when (workspace.scannerScopeMode) {
       ScanScopeMode.LOCAL -> detectedCidr
-      ScanScopeMode.CIDR -> cidrInput.trim()
-      ScanScopeMode.RANGE -> "${rangeStart.trim()}–${rangeEnd.trim()}"
+      ScanScopeMode.CIDR -> workspace.scannerCidrInput.trim()
+      ScanScopeMode.RANGE -> "${workspace.scannerRangeStart.trim()}–${workspace.scannerRangeEnd.trim()}"
     }
 
-  val devices = remember { mutableStateListOf<DiscoveredDevice>() }
-  var scannedCount by remember { mutableIntStateOf(0) }
-  var totalCount by remember { mutableIntStateOf(0) }
-  var scanJob by remember { mutableStateOf<Job?>(null) }
+  val dnsServersForPtr =
+    remember(localSnapshot, defaultDnsServer) {
+      (localSnapshot.dnsServers + listOf(defaultDnsServer)).filter { it.isNotBlank() }.distinct()
+    }
+
+  val devices = workspace.scannerDevices
+  val isScanning = workspace.isNetworkScanning
   var showExportMenu by remember { mutableStateOf(false) }
-  val isScanning = scanJob?.isActive == true
-
-  DisposableEffect(Unit) {
-    onDispose { scanJob?.cancel() }
-  }
-
-  fun toggleScan() {
-    if (isScanning) {
-      scanJob?.cancel()
-      scanJob = null
-      return
-    }
-    if (targets.isEmpty()) {
-      Toast.makeText(context, "Invalid scan scope — check CIDR or IP range", Toast.LENGTH_SHORT).show()
-      return
-    }
-    devices.clear()
-    scannedCount = 0
-    totalCount = targets.size
-    scanJob =
-      scope.launch {
-        val enriched =
-          NetworkScannerEngine.scanScope(
-            targets = targets,
-            timeoutMs = scanTimeoutMs,
-            concurrency = scanConcurrency,
-            onProgress = { scanned, total, found ->
-              scope.launch(Dispatchers.Main) {
-                scannedCount = scanned
-                totalCount = total
-                if (found != null) {
-                  devices.add(found)
-                  devices.sortBy { SubnetCalculator.parseIpv4ToLong(it.ip) ?: Long.MAX_VALUE }
-                }
-              }
-            },
-          )
-        withContext(Dispatchers.Main) {
-          devices.clear()
-          devices.addAll(enriched)
-          scanJob = null
-        }
-      }
-  }
 
   Scaffold(
+    containerColor = Color.Transparent,
     topBar = {
       ToolTopBar(
         title = "Network Scanner",
-        subtitle = "Scoped Host Discovery • Services • CSV/JSON/MD Export",
+        subtitle = "Scoped Discovery • DNS PTR • CSV/JSON/MD Export",
         showBackButton = showBackButton,
         onBack = onBack,
         actions = {
+          NewTaskActionButton(
+            onClick = { workspace.newNetworkScanTask(detectedCidr, defaultRangeStart, defaultRangeEnd) },
+          )
           if (devices.isNotEmpty()) {
             Box {
               IconButton(onClick = { showExportMenu = true }) {
@@ -240,22 +197,14 @@ fun NetworkScannerScreen(
                   text = { Text("Copy CSV to Clipboard") },
                   onClick = {
                     showExportMenu = false
-                    copyToClipboard(
-                      context,
-                      "CSV Scan",
-                      NetworkScannerEngine.exportCsv(activeScopeLabel, devices.toList()),
-                    )
+                    copyToClipboard(context, "CSV Scan", NetworkScannerEngine.exportCsv(activeScopeLabel, devices.toList()))
                   },
                 )
                 DropdownMenuItem(
                   text = { Text("Copy Markdown Table") },
                   onClick = {
                     showExportMenu = false
-                    copyToClipboard(
-                      context,
-                      "Markdown Scan",
-                      NetworkScannerEngine.exportMarkdown(activeScopeLabel, devices.toList()),
-                    )
+                    copyToClipboard(context, "Markdown Scan", NetworkScannerEngine.exportMarkdown(activeScopeLabel, devices.toList()))
                   },
                 )
               }
@@ -273,14 +222,13 @@ fun NetworkScannerScreen(
           .padding(horizontal = 16.dp, vertical = 8.dp),
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-      // Scope Configuration Card
-      SysCard(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
+      SysCard {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
           SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
             ScanScopeMode.entries.forEachIndexed { idx, mode ->
               SegmentedButton(
-                selected = scopeMode == mode,
-                onClick = { if (!isScanning) scopeMode = mode },
+                selected = workspace.scannerScopeMode == mode,
+                onClick = { if (!isScanning) workspace.scannerScopeMode = mode },
                 shape = SegmentedButtonDefaults.itemShape(idx, ScanScopeMode.entries.size),
               ) {
                 Text(mode.label, maxLines = 1)
@@ -288,7 +236,7 @@ fun NetworkScannerScreen(
             }
           }
 
-          when (scopeMode) {
+          when (workspace.scannerScopeMode) {
             ScanScopeMode.LOCAL -> {
               Text(
                 text = "Detected subnet: $detectedCidr (${targets.size} hosts)",
@@ -298,8 +246,8 @@ fun NetworkScannerScreen(
             }
             ScanScopeMode.CIDR -> {
               OutlinedTextField(
-                value = cidrInput,
-                onValueChange = { cidrInput = it },
+                value = workspace.scannerCidrInput,
+                onValueChange = { workspace.scannerCidrInput = it },
                 label = { Text("CIDR Scope (e.g. 192.168.1.0/24 or 10.0.0.0/26)") },
                 singleLine = true,
                 enabled = !isScanning,
@@ -316,8 +264,8 @@ fun NetworkScannerScreen(
             ScanScopeMode.RANGE -> {
               Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
-                  value = rangeStart,
-                  onValueChange = { rangeStart = it },
+                  value = workspace.scannerRangeStart,
+                  onValueChange = { workspace.scannerRangeStart = it },
                   label = { Text("Start IP") },
                   singleLine = true,
                   enabled = !isScanning,
@@ -325,8 +273,8 @@ fun NetworkScannerScreen(
                   modifier = Modifier.weight(1f),
                 )
                 OutlinedTextField(
-                  value = rangeEnd,
-                  onValueChange = { rangeEnd = it },
+                  value = workspace.scannerRangeEnd,
+                  onValueChange = { workspace.scannerRangeEnd = it },
                   label = { Text("End IP") },
                   singleLine = true,
                   enabled = !isScanning,
@@ -345,14 +293,22 @@ fun NetworkScannerScreen(
           }
 
           Button(
-            onClick = ::toggleScan,
+            onClick = {
+              if (!isScanning && targets.isEmpty()) {
+                Toast.makeText(context, "Invalid scan scope — check CIDR or IP range", Toast.LENGTH_SHORT).show()
+              } else {
+                workspace.startOrStopNetworkScan(
+                  targets = targets,
+                  timeoutMs = scanTimeoutMs,
+                  concurrency = scanConcurrency,
+                  dnsServers = dnsServersForPtr,
+                )
+              }
+            },
             enabled = targets.isNotEmpty() || isScanning,
             colors =
-              if (isScanning) {
-                ButtonDefaults.buttonColors(containerColor = TerminalCoral)
-              } else {
-                ButtonDefaults.buttonColors()
-              },
+              if (isScanning) ButtonDefaults.buttonColors(containerColor = TerminalCoral)
+              else ButtonDefaults.buttonColors(),
             modifier = Modifier.fillMaxWidth(),
           ) {
             Icon(
@@ -362,21 +318,20 @@ fun NetworkScannerScreen(
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
-              if (isScanning) "Stop Scan ($scannedCount / $totalCount)"
+              if (isScanning) "Stop Scan (${workspace.scannerScannedCount} / ${workspace.scannerTotalCount})"
               else "Scan ${targets.size} Hosts",
             )
           }
 
-          if (totalCount > 0) {
+          if (workspace.scannerTotalCount > 0) {
             LinearProgressIndicator(
-              progress = { (scannedCount.toFloat() / totalCount.coerceAtLeast(1)).coerceIn(0f, 1f) },
+              progress = { (workspace.scannerScannedCount.toFloat() / workspace.scannerTotalCount.coerceAtLeast(1)).coerceIn(0f, 1f) },
               modifier = Modifier.fillMaxWidth(),
             )
           }
         }
       }
 
-      // Header + quick export buttons
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -415,7 +370,7 @@ fun NetworkScannerScreen(
         modifier = Modifier.fillMaxWidth().weight(1f),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        if (devices.isEmpty() && !isScanning && totalCount > 0) {
+        if (devices.isEmpty() && !isScanning && workspace.scannerTotalCount > 0) {
           item {
             SysCard {
               Text(
@@ -432,10 +387,11 @@ fun NetworkScannerScreen(
           DiscoveredDeviceCard(
             device = device,
             onCopyIp = { copyToClipboard(context, "IP", device.ip) },
+            onCopyDns = { device.bestDnsName?.let { copyToClipboard(context, "DNS Name", it) } },
             onSaveHost = {
               onSaveToHosts(
                 SavedHost(
-                  name = device.hostname ?: "${device.deviceType} (${device.ip})",
+                  name = device.bestDnsName ?: "${device.deviceType} (${device.ip})",
                   address = device.ip,
                   protocol = device.suggestedProtocol,
                   port = device.suggestedProtocol.defaultPort,
@@ -443,6 +399,7 @@ fun NetworkScannerScreen(
                   notes =
                     buildString {
                       append(device.deviceType)
+                      device.bestDnsName?.let { append(" | DNS: $it") }
                       device.macAddress?.let { append(" | MAC: $it") }
                       device.vendor?.let { append(" ($it)") }
                       if (device.openPorts.isNotEmpty()) append(" | Ports: ${device.openPorts.joinToString(",")}")
@@ -466,11 +423,15 @@ fun NetworkScannerScreen(
 private fun DiscoveredDeviceCard(
   device: DiscoveredDevice,
   onCopyIp: () -> Unit,
+  onCopyDns: () -> Unit,
   onSaveHost: () -> Unit,
   onConnect: () -> Unit,
   onPing: () -> Unit,
   onPortScan: () -> Unit,
 ) {
+  val holo = LocalHoloTokens.current
+  val resolvedDns = device.bestDnsName
+
   SysCard {
     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
       Row(
@@ -482,7 +443,7 @@ private fun DiscoveredDeviceCard(
           Text(
             text = device.ip,
             style = MonoCodeStyle.copy(fontWeight = FontWeight.Bold),
-            color = MaterialTheme.colorScheme.primary,
+            color = holo.accentCyan,
           )
           IconButton(onClick = onCopyIp, modifier = Modifier.size(28.dp)) {
             Icon(Icons.Default.ContentCopy, contentDescription = "Copy IP", modifier = Modifier.size(14.dp))
@@ -501,12 +462,31 @@ private fun DiscoveredDeviceCard(
         }
       }
 
+      // Prominent DNS Name row for every discovered device
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Default.Dns,
+          contentDescription = null,
+          tint = if (resolvedDns != null) holo.accentViolet else MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.size(16.dp),
+        )
+        Text(
+          text = "DNS: ${resolvedDns ?: "Unresolved"}",
+          style = MonoCodeStyle.copy(fontWeight = if (resolvedDns != null) FontWeight.SemiBold else FontWeight.Normal),
+          color = if (resolvedDns != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (resolvedDns != null) {
+          IconButton(onClick = onCopyDns, modifier = Modifier.size(24.dp)) {
+            Icon(Icons.Default.ContentCopy, contentDescription = "Copy DNS name", modifier = Modifier.size(13.dp))
+          }
+        }
+      }
+
       Text(
-        text =
-          buildString {
-            append(device.deviceType)
-            device.hostname?.let { append(" • $it") }
-          },
+        text = device.deviceType,
         style = MaterialTheme.typography.titleMedium,
       )
 
@@ -568,21 +548,5 @@ private fun DiscoveredDeviceCard(
         )
       }
     }
-  }
-}
-
-@Preview(showBackground = true)
-@Composable
-private fun NetworkScannerPreview() {
-  SysKnifeTheme(themeMode = ThemeMode.LIGHT) {
-    NetworkScannerScreen(
-      scanTimeoutMs = 450,
-      scanConcurrency = 40,
-      onSaveToHosts = {},
-      onOpenRemote = { _, _ -> },
-      onPingHost = {},
-      onPortScanHost = {},
-      onBack = {},
-    )
   }
 }

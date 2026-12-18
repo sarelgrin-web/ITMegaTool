@@ -18,6 +18,7 @@ import org.json.JSONObject
 data class DiscoveredDevice(
   val ip: String,
   val hostname: String?,
+  val dnsName: String? = hostname,
   val macAddress: String?,
   val vendor: String?,
   val latencyMs: Long,
@@ -25,7 +26,10 @@ data class DiscoveredDevice(
   val services: List<String>,
   val deviceType: String,
   val suggestedProtocol: RemoteProtocol,
-)
+) {
+  val bestDnsName: String?
+    get() = dnsName?.takeIf { it.isNotBlank() && it != ip } ?: hostname?.takeIf { it.isNotBlank() && it != ip }
+}
 
 enum class ScanScopeMode(val label: String) {
   LOCAL("Local Subnet"),
@@ -36,7 +40,6 @@ enum class ScanScopeMode(val label: String) {
 object NetworkScannerEngine {
   private const val MAX_SCAN_HOSTS = 1024
 
-  /** High-signal IT ports probed on each responsive host (and used as fallback host discovery when ICMP is blocked). */
   val discoveryPorts: List<Int> = listOf(22, 23, 53, 80, 135, 443, 445, 3389, 5900, 8080, 8443, 9100)
 
   private val ouiVendors: Map<String, String> =
@@ -87,11 +90,9 @@ object NetworkScannerEngine {
     if (mac.isNullOrBlank()) return null
     val normalized = mac.trim().uppercase().replace('-', ':')
     if (normalized.length < 8) return null
-    val prefix = normalized.substring(0, 8)
-    return ouiVendors[prefix]
+    return ouiVendors[normalized.substring(0, 8)]
   }
 
-  /** Expands a CIDR string like `192.168.1.0/24` into host IPv4 addresses (capped at [MAX_SCAN_HOSTS]). */
   fun expandCidr(cidr: String): List<String> {
     val parts = cidr.trim().split('/')
     if (parts.size != 2) return emptyList()
@@ -102,7 +103,6 @@ object NetworkScannerEngine {
     return expandLongRange(start, end)
   }
 
-  /** Expands an inclusive IPv4 range `startIp..endIp` (capped at [MAX_SCAN_HOSTS]). */
   fun expandIpRange(startIp: String, endIp: String): List<String> {
     val start = SubnetCalculator.parseIpv4ToLong(startIp) ?: return emptyList()
     val end = SubnetCalculator.parseIpv4ToLong(endIp) ?: return emptyList()
@@ -145,7 +145,6 @@ object NetworkScannerEngine {
     }
   }
 
-  /** Reads kernel ARP table (`/proc/net/arp`) if readable on the device to enrich IPs with MAC addresses. */
   fun readArpTable(): Map<String, String> {
     val map = mutableMapOf<String, String>()
     try {
@@ -162,15 +161,39 @@ object NetworkScannerEngine {
         }
       }
     } catch (_: Exception) {
-      // Restricted on newer Android SELinux policies; gracefully skipped
     }
     return map
+  }
+
+  /**
+   * Resolves a device's DNS name using:
+   * 1) Direct RFC 1035 PTR query against the local/router/AD DNS servers (catches internal LAN & AD hostnames)
+   * 2) Fallback to Android/JVM reverse lookup (`InetAddress.canonicalHostName`)
+   */
+  suspend fun resolveDeviceDnsName(ip: String, dnsServers: List<String>): String? {
+    for (server in dnsServers.take(2)) {
+      try {
+        val ptrResult = DnsEngine.lookup(domain = ip, recordType = DnsRecordType.PTR, dnsServer = server, timeoutMs = 700)
+        val ptr = ptrResult.answers.firstOrNull()?.data?.trim()?.trimEnd('.')
+        if (!ptr.isNullOrBlank() && ptr != ip) {
+          return ptr
+        }
+      } catch (_: Exception) {
+      }
+    }
+    return try {
+      val resolved = InetAddress.getByName(ip).canonicalHostName.trim().trimEnd('.')
+      if (resolved.isNotBlank() && resolved != ip) resolved else null
+    } catch (_: Exception) {
+      null
+    }
   }
 
   suspend fun scanScope(
     targets: List<String>,
     timeoutMs: Int = 450,
     concurrency: Int = 40,
+    dnsServers: List<String> = emptyList(),
     onProgress: (scanned: Int, total: Int, found: DiscoveredDevice?) -> Unit,
   ): List<DiscoveredDevice> =
     withContext(Dispatchers.IO) {
@@ -184,7 +207,7 @@ object NetworkScannerEngine {
           .map { ip ->
             async {
               semaphore.withPermit {
-                val device = probeHost(ip, timeoutMs)
+                val device = probeHost(ip, timeoutMs, dnsServers)
                 val progressCount =
                   synchronized(lock) {
                     scanned++
@@ -198,7 +221,6 @@ object NetworkScannerEngine {
           .awaitAll()
       }
 
-      // Enrich with ARP table after sweep (sweep populates kernel ARP cache!)
       val arpTable = readArpTable()
       foundDevices
         .map { dev ->
@@ -210,12 +232,11 @@ object NetworkScannerEngine {
         .sortedBy { SubnetCalculator.parseIpv4ToLong(it.ip) ?: Long.MAX_VALUE }
     }
 
-  private fun probeHost(ip: String, timeoutMs: Int): DiscoveredDevice? {
+  private suspend fun probeHost(ip: String, timeoutMs: Int, dnsServers: List<String>): DiscoveredDevice? {
     val start = System.currentTimeMillis()
     var reachable = false
     var firstLatency = 0L
 
-    // 1) Fast ICMP / echo reachability
     try {
       val addr = InetAddress.getByName(ip)
       if (addr.isReachable(timeoutMs)) {
@@ -225,7 +246,6 @@ object NetworkScannerEngine {
     } catch (_: Exception) {
     }
 
-    // 2) Fast TCP discovery on key ports (catches firewalled Windows/Linux devices that drop ICMP)
     val openPorts = mutableListOf<Int>()
     val probePorts = if (reachable) discoveryPorts else listOf(22, 80, 443, 445, 3389, 8080)
     for (port in probePorts) {
@@ -245,7 +265,6 @@ object NetworkScannerEngine {
 
     if (!reachable) return null
 
-    // If discovered via TCP fallback, scan the remaining high-signal ports too
     if (probePorts.size < discoveryPorts.size) {
       for (port in discoveryPorts) {
         if (port in probePorts) continue
@@ -259,21 +278,15 @@ object NetworkScannerEngine {
       }
     }
 
-    val hostname =
-      try {
-        val resolved = InetAddress.getByName(ip).canonicalHostName
-        if (resolved != ip) resolved else null
-      } catch (_: Exception) {
-        null
-      }
-
+    val dnsName = resolveDeviceDnsName(ip, dnsServers)
     val sortedPorts = openPorts.distinct().sorted()
     val services = sortedPorts.map { PortScannerEngine.serviceMap[it] ?: "Port $it" }
     val (deviceType, suggestedProtocol) = inferDeviceTypeAndProtocol(sortedPorts, null)
 
     return DiscoveredDevice(
       ip = ip,
-      hostname = hostname,
+      hostname = dnsName,
+      dnsName = dnsName,
       macAddress = null,
       vendor = null,
       latencyMs = firstLatency,
@@ -286,13 +299,13 @@ object NetworkScannerEngine {
 
   fun exportCsv(scopeLabel: String, devices: List<DiscoveredDevice>): String =
     buildString {
-      appendLine("Scope,IP,Hostname,MAC,Vendor,DeviceType,LatencyMs,OpenPorts,Services")
+      appendLine("Scope,IP,DNSName,MAC,Vendor,DeviceType,LatencyMs,OpenPorts,Services")
       for (d in devices) {
         val cols =
           listOf(
             scopeLabel,
             d.ip,
-            d.hostname ?: "",
+            d.bestDnsName ?: "",
             d.macAddress ?: "",
             d.vendor ?: "",
             d.deviceType,
@@ -316,7 +329,8 @@ object NetworkScannerEngine {
           arr.put(
             JSONObject().apply {
               put("ip", d.ip)
-              put("hostname", d.hostname ?: JSONObject.NULL)
+              put("dnsName", d.bestDnsName ?: JSONObject.NULL)
+              put("hostname", d.bestDnsName ?: JSONObject.NULL)
               put("macAddress", d.macAddress ?: JSONObject.NULL)
               put("vendor", d.vendor ?: JSONObject.NULL)
               put("deviceType", d.deviceType)
@@ -337,13 +351,13 @@ object NetworkScannerEngine {
       appendLine("### ITMegaTool Network Scan Report (`$scopeLabel`)")
       appendLine("- **Devices Discovered:** ${devices.size}")
       appendLine()
-      appendLine("| IP | Hostname | MAC / Vendor | Type | Latency | Open Ports |")
+      appendLine("| IP | DNS Name | MAC / Vendor | Type | Latency | Open Ports |")
       appendLine("| --- | --- | --- | --- | --- | --- |")
       for (d in devices) {
         val macVendor = listOfNotNull(d.macAddress, d.vendor).joinToString(" • ").ifBlank { "—" }
         val ports =
           if (d.openPorts.isEmpty()) "—" else d.openPorts.joinToString(", ") { "$it (${PortScannerEngine.serviceMap[it] ?: "?"})" }
-        appendLine("| `${d.ip}` | ${d.hostname ?: "—"} | $macVendor | ${d.deviceType} | ${d.latencyMs} ms | $ports |")
+        appendLine("| `${d.ip}` | ${d.bestDnsName ?: "—"} | $macVendor | ${d.deviceType} | ${d.latencyMs} ms | $ports |")
       }
     }
 

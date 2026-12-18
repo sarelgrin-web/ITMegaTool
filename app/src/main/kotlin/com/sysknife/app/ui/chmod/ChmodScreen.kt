@@ -57,8 +57,10 @@ import com.sysknife.app.domain.ChmodAdvisoryLevel
 import com.sysknife.app.domain.ChmodCalculator
 import com.sysknife.app.domain.ChmodState
 import com.sysknife.app.domain.PermissionBits
+import com.sysknife.app.ui.WorkspaceViewModel
 import com.sysknife.app.ui.components.AdaptiveTwoPaneContent
 import com.sysknife.app.ui.components.CopyableCommandRow
+import com.sysknife.app.ui.components.NewTaskActionButton
 import com.sysknife.app.ui.components.SectionHeader
 import com.sysknife.app.ui.components.SysCard
 import com.sysknife.app.ui.components.ToolTopBar
@@ -73,21 +75,21 @@ import com.sysknife.app.ui.theme.TerminalEmerald
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ChmodScreen(
+  workspace: WorkspaceViewModel,
   showBackButton: Boolean = true,
   onBack: () -> Unit,
 ) {
   val context = LocalContext.current
-  var state by remember { mutableStateOf(ChmodState()) }
-  var octalInput by remember { mutableStateOf(state.displayOctal) }
-  var octalError by remember { mutableStateOf(false) }
+  val state = workspace.chmodState
+  val octalInput = workspace.chmodOctalInput
+  val octalError = workspace.chmodOctalError
 
   fun updateState(newState: ChmodState) {
-    state = newState
-    octalInput = newState.displayOctal
-    octalError = false
+    workspace.updateChmod(newState)
   }
 
   Scaffold(
+    containerColor = androidx.compose.ui.graphics.Color.Transparent,
     topBar = {
       ToolTopBar(
         title = "Linux chmod Calculator",
@@ -95,6 +97,7 @@ fun ChmodScreen(
         showBackButton = showBackButton,
         onBack = onBack,
         actions = {
+          NewTaskActionButton(onClick = { workspace.newChmodTask() })
           IconButton(
             onClick = { copyToClipboard(context, "chmod Markdown", state.toMarkdownSummary()) },
           ) {
@@ -165,7 +168,7 @@ fun ChmodScreen(
                 value = octalInput,
                 onValueChange = { raw ->
                   val filtered = raw.filter { it.isDigit() }.take(4)
-                  octalInput = filtered
+                  workspace.chmodOctalInput = filtered
                   val parsed =
                     ChmodCalculator.parseOctal(
                       input = filtered,
@@ -173,10 +176,10 @@ fun ChmodScreen(
                       targetPath = state.targetPath,
                     )
                   if (parsed != null) {
-                    state = parsed
-                    octalError = false
+                    workspace.chmodState = parsed
+                    workspace.chmodOctalError = false
                   } else {
-                    octalError = filtered.isNotEmpty()
+                    workspace.chmodOctalError = filtered.isNotEmpty()
                   }
                 },
                 label = { Text("Octal (0-7)") },
@@ -306,7 +309,7 @@ fun ChmodScreen(
         SectionHeader("Ready-to-Run Commands")
         OutlinedTextField(
           value = state.targetPath,
-          onValueChange = { state = state.copy(targetPath = it) },
+          onValueChange = { workspace.chmodState = state.copy(targetPath = it) },
           label = { Text("Target file or directory path") },
           singleLine = true,
           textStyle = MonoCodeStyle,
@@ -472,6 +475,6 @@ private fun AdvisoryBanner(advisory: ChmodAdvisory) {
 @Composable
 private fun ChmodScreenPreview() {
   SysKnifeTheme(darkTheme = true) {
-    ChmodScreen(onBack = {})
+    ChmodScreen(workspace = WorkspaceViewModel(), onBack = {})
   }
 }

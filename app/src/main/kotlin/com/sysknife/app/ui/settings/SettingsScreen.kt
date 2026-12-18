@@ -50,6 +50,7 @@ fun SettingsScreen(
   onBack: () -> Unit,
 ) {
   Scaffold(
+    containerColor = androidx.compose.ui.graphics.Color.Transparent,
     topBar = {
       ToolTopBar(
         title = "Settings",
@@ -99,7 +100,8 @@ fun SettingsScreen(
           SectionHeader("About ITMegaTool")
           SysCard {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-              KeyValueRow("Application", "ITMegaTool v1.3", monospace = false, copyable = false)
+              KeyValueRow("Application", "ITMegaTool v1.5", monospace = false, copyable = false)
+              KeyValueRow("Visual Theme", "Holo-Console Glass (Light & Dark)", monospace = false, copyable = false)
               KeyValueRow("Saved Remote Hosts", "$savedHostCount", monospace = true, copyable = false)
               KeyValueRow("Layout", "Phone + 1:3 Foldable/Tablet Landscape", monospace = false, copyable = false)
               KeyValueRow("Telemetry & Ads", "None (100% Offline-First)", monospace = false, copyable = false)

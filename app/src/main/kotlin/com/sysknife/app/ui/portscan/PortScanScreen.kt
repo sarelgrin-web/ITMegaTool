@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,91 +28,45 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import com.sysknife.app.domain.PortScanResult
 import com.sysknife.app.domain.PortScannerEngine
+import com.sysknife.app.ui.WorkspaceViewModel
+import com.sysknife.app.ui.components.NewTaskActionButton
 import com.sysknife.app.ui.components.SectionHeader
 import com.sysknife.app.ui.components.SysCard
 import com.sysknife.app.ui.components.ToolTopBar
 import com.sysknife.app.ui.components.copyToClipboard
 import com.sysknife.app.ui.theme.MonoCodeStyle
-import com.sysknife.app.ui.theme.SysKnifeTheme
 import com.sysknife.app.ui.theme.TerminalCoral
 import com.sysknife.app.ui.theme.TerminalEmerald
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PortScanScreen(
+  workspace: WorkspaceViewModel,
   initialHost: String,
   showBackButton: Boolean = true,
   onBack: () -> Unit,
 ) {
   val context = LocalContext.current
-  val scope = rememberCoroutineScope()
 
-  var hostInput by remember(initialHost) { mutableStateOf(initialHost.ifBlank { "192.168.1.1" }) }
-  var portSpec by remember { mutableStateOf(PortScannerEngine.presets.first().ports.joinToString(",")) }
-  var scannedCount by remember { mutableIntStateOf(0) }
-  var totalCount by remember { mutableIntStateOf(0) }
-  val openPorts = remember { mutableStateListOf<PortScanResult>() }
-  var scanJob by remember { mutableStateOf<Job?>(null) }
-  val isScanning = scanJob?.isActive == true
-
-  DisposableEffect(Unit) {
-    onDispose { scanJob?.cancel() }
-  }
-
-  fun toggleScan() {
-    if (isScanning) {
-      scanJob?.cancel()
-      scanJob = null
-    } else {
-      val ports = PortScannerEngine.parsePortList(portSpec)
-      if (hostInput.isBlank() || ports.isEmpty()) return
-      openPorts.clear()
-      scannedCount = 0
-      totalCount = ports.size
-      scanJob =
-        scope.launch {
-          PortScannerEngine.scanPorts(
-            host = hostInput,
-            ports = ports,
-            onProgress = { scanned, total, found ->
-              scope.launch {
-                withContext(Dispatchers.Main) {
-                  scannedCount = scanned
-                  totalCount = total
-                  if (found != null) {
-                    openPorts.add(found)
-                    openPorts.sortBy { it.port }
-                  }
-                }
-              }
-            },
-          )
-          scanJob = null
-        }
+  LaunchedEffect(initialHost) {
+    if (initialHost.isNotBlank()) {
+      workspace.prefillPortScanHostIfRequested(initialHost)
     }
   }
 
+  val isScanning = workspace.isPortScanning
+  val openPorts = workspace.portScanOpen
+
   Scaffold(
+    containerColor = Color.Transparent,
     topBar = {
       ToolTopBar(
         title = "TCP Port Scanner",
@@ -121,13 +74,14 @@ fun PortScanScreen(
         showBackButton = showBackButton,
         onBack = onBack,
         actions = {
-          if (totalCount > 0) {
+          NewTaskActionButton(onClick = { workspace.newPortScanTask(initialHost.ifBlank { "192.168.1.1" }) })
+          if (workspace.portScanTotal > 0) {
             IconButton(
               onClick = {
                 copyToClipboard(
                   context,
                   "Port Scan Report",
-                  PortScannerEngine.toMarkdownReport(hostInput.trim(), scannedCount, openPorts.toList()),
+                  PortScannerEngine.toMarkdownReport(workspace.portScanHostInput.trim(), workspace.portScanScanned, openPorts.toList()),
                 )
               },
             ) {
@@ -146,11 +100,11 @@ fun PortScanScreen(
           .padding(horizontal = 16.dp, vertical = 8.dp),
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-      SysCard(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
+      SysCard {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
           OutlinedTextField(
-            value = hostInput,
-            onValueChange = { hostInput = it },
+            value = workspace.portScanHostInput,
+            onValueChange = { workspace.portScanHostInput = it },
             label = { Text("Target Host / IP") },
             singleLine = true,
             enabled = !isScanning,
@@ -159,8 +113,8 @@ fun PortScanScreen(
           )
 
           OutlinedTextField(
-            value = portSpec,
-            onValueChange = { portSpec = it },
+            value = workspace.portScanSpec,
+            onValueChange = { workspace.portScanSpec = it },
             label = { Text("Ports (comma list or range, e.g. 22,80,443,8000-8090)") },
             singleLine = true,
             enabled = !isScanning,
@@ -175,21 +129,18 @@ fun PortScanScreen(
             PortScannerEngine.presets.forEach { preset ->
               val spec = preset.ports.joinToString(",")
               FilterChip(
-                selected = portSpec == spec,
-                onClick = { if (!isScanning) portSpec = spec },
+                selected = workspace.portScanSpec == spec,
+                onClick = { if (!isScanning) workspace.portScanSpec = spec },
                 label = { Text(preset.name) },
               )
             }
           }
 
           Button(
-            onClick = ::toggleScan,
+            onClick = { workspace.togglePortScan() },
             colors =
-              if (isScanning) {
-                ButtonDefaults.buttonColors(containerColor = TerminalCoral)
-              } else {
-                ButtonDefaults.buttonColors()
-              },
+              if (isScanning) ButtonDefaults.buttonColors(containerColor = TerminalCoral)
+              else ButtonDefaults.buttonColors(),
             modifier = Modifier.fillMaxWidth(),
           ) {
             Icon(
@@ -198,25 +149,25 @@ fun PortScanScreen(
               modifier = Modifier.size(18.dp),
             )
             Spacer(modifier = Modifier.width(6.dp))
-            Text(if (isScanning) "Stop Scan ($scannedCount/$totalCount)" else "Start TCP Scan")
+            Text(if (isScanning) "Stop Scan (${workspace.portScanScanned}/${workspace.portScanTotal})" else "Start TCP Scan")
           }
 
-          if (totalCount > 0) {
+          if (workspace.portScanTotal > 0) {
             LinearProgressIndicator(
-              progress = { (scannedCount.toFloat() / totalCount.coerceAtLeast(1)).coerceIn(0f, 1f) },
+              progress = { (workspace.portScanScanned.toFloat() / workspace.portScanTotal.coerceAtLeast(1)).coerceIn(0f, 1f) },
               modifier = Modifier.fillMaxWidth(),
             )
           }
         }
       }
 
-      SectionHeader("Open Ports (${openPorts.size} found • $scannedCount/$totalCount scanned)")
+      SectionHeader("Open Ports (${openPorts.size} found • ${workspace.portScanScanned}/${workspace.portScanTotal} scanned)")
 
       LazyColumn(
         modifier = Modifier.fillMaxWidth().weight(1f),
         verticalArrangement = Arrangement.spacedBy(6.dp),
       ) {
-        if (openPorts.isEmpty() && !isScanning && totalCount > 0) {
+        if (openPorts.isEmpty() && !isScanning && workspace.portScanTotal > 0) {
           item {
             SysCard {
               Text(
@@ -259,13 +210,5 @@ fun PortScanScreen(
         }
       }
     }
-  }
-}
-
-@Preview(showBackground = true)
-@Composable
-private fun PortScanScreenPreview() {
-  SysKnifeTheme(darkTheme = true) {
-    PortScanScreen(initialHost = "192.168.1.1", onBack = {})
   }
 }

@@ -26,24 +26,21 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import com.sysknife.app.domain.CloudLatencyResult
 import com.sysknife.app.domain.CloudProvider
 import com.sysknife.app.domain.CloudToolsEngine
-import com.sysknife.app.domain.ThemeMode
+import com.sysknife.app.ui.WorkspaceViewModel
 import com.sysknife.app.ui.components.AdaptiveTwoPaneContent
 import com.sysknife.app.ui.components.CopyableCommandRow
 import com.sysknife.app.ui.components.KeyValueRow
+import com.sysknife.app.ui.components.NewTaskActionButton
 import com.sysknife.app.ui.components.SectionHeader
 import com.sysknife.app.ui.components.SysCard
 import com.sysknife.app.ui.components.ToolTopBar
@@ -55,31 +52,25 @@ import com.sysknife.app.ui.theme.GoogleGreen
 import com.sysknife.app.ui.theme.GoogleRed
 import com.sysknife.app.ui.theme.GoogleYellow
 import com.sysknife.app.ui.theme.MonoCodeStyle
-import com.sysknife.app.ui.theme.SysKnifeTheme
-import kotlinx.coroutines.launch
 
 @Composable
 fun CloudToolsScreen(
+  workspace: WorkspaceViewModel,
   initialProvider: CloudProvider,
   showBackButton: Boolean = true,
   onBack: () -> Unit,
 ) {
   val context = LocalContext.current
-  val scope = rememberCoroutineScope()
 
-  var provider by remember(initialProvider) { mutableStateOf(initialProvider) }
-  var projectOrGroup by remember(provider) { mutableStateOf(provider.defaultProjectOrSub) }
-  var regionInput by remember(provider) { mutableStateOf(provider.defaultRegion) }
-  var resourceInput by remember(provider) { mutableStateOf(provider.defaultResource) }
-  var cidrInput by remember { mutableStateOf("10.10.0.0/24") }
+  LaunchedEffect(initialProvider) {
+    workspace.switchCloudProvider(initialProvider)
+  }
 
-  var isBenchmarking by remember { mutableStateOf(false) }
-  var latencyResults by remember(provider) { mutableStateOf<List<CloudLatencyResult>>(emptyList()) }
-
-  val cloudSubnet = remember(provider, cidrInput) { CloudToolsEngine.calculateCloudSubnet(provider, cidrInput) }
+  val provider = workspace.cloudProvider
+  val cloudSubnet = remember(provider, workspace.cloudCidr) { CloudToolsEngine.calculateCloudSubnet(provider, workspace.cloudCidr) }
   val cliSnippets =
-    remember(provider, projectOrGroup, regionInput, resourceInput) {
-      CloudToolsEngine.buildCliSnippets(provider, projectOrGroup, regionInput, resourceInput)
+    remember(provider, workspace.cloudProject, workspace.cloudRegion, workspace.cloudResource) {
+      CloudToolsEngine.buildCliSnippets(provider, workspace.cloudProject, workspace.cloudRegion, workspace.cloudResource)
     }
 
   val providerAccent =
@@ -90,6 +81,7 @@ fun CloudToolsScreen(
     }
 
   Scaffold(
+    containerColor = Color.Transparent,
     topBar = {
       ToolTopBar(
         title = "${provider.shortName} Cloud Tools",
@@ -97,13 +89,14 @@ fun CloudToolsScreen(
         showBackButton = showBackButton,
         onBack = onBack,
         actions = {
-          if (latencyResults.isNotEmpty()) {
+          NewTaskActionButton(onClick = { workspace.newCloudTask() })
+          if (workspace.cloudLatencyResults.isNotEmpty()) {
             IconButton(
               onClick = {
                 copyToClipboard(
                   context,
                   "${provider.shortName} Latency Report",
-                  CloudToolsEngine.benchmarkToMarkdown(provider, latencyResults),
+                  CloudToolsEngine.benchmarkToMarkdown(provider, workspace.cloudLatencyResults),
                 )
               },
             ) {
@@ -117,12 +110,11 @@ fun CloudToolsScreen(
     AdaptiveTwoPaneContent(
       modifier = Modifier.padding(innerPadding).padding(horizontal = 16.dp, vertical = 8.dp),
       primary = {
-        // Provider Selector
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
           CloudProvider.entries.forEachIndexed { idx, item ->
             SegmentedButton(
               selected = provider == item,
-              onClick = { provider = item },
+              onClick = { workspace.switchCloudProvider(item) },
               shape = SegmentedButtonDefaults.itemShape(idx, CloudProvider.entries.size),
             ) {
               Text(item.shortName, maxLines = 1)
@@ -130,9 +122,8 @@ fun CloudToolsScreen(
           }
         }
 
-        // Regional Latency Benchmark
         SectionHeader("Live Regional Latency (${provider.displayName})")
-        SysCard(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        SysCard {
           Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
               modifier = Modifier.fillMaxWidth(),
@@ -145,35 +136,28 @@ fun CloudToolsScreen(
                 Text(provider.displayName, style = MaterialTheme.typography.titleMedium)
               }
               Button(
-                onClick = {
-                  if (isBenchmarking) return@Button
-                  isBenchmarking = true
-                  scope.launch {
-                    latencyResults = CloudToolsEngine.benchmarkRegions(provider)
-                    isBenchmarking = false
-                  }
-                },
-                enabled = !isBenchmarking,
+                onClick = { workspace.runCloudBenchmark() },
+                enabled = !workspace.isCloudBenchmarking,
               ) {
-                if (isBenchmarking) {
+                if (workspace.isCloudBenchmarking) {
                   CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                 } else {
                   Icon(Icons.Default.Speed, contentDescription = null, modifier = Modifier.size(16.dp))
                 }
                 Spacer(modifier = Modifier.width(6.dp))
-                Text(if (isBenchmarking) "Testing..." else "Benchmark")
+                Text(if (workspace.isCloudBenchmarking) "Testing..." else "Benchmark")
               }
             }
 
-            if (latencyResults.isEmpty() && !isBenchmarking) {
+            if (workspace.cloudLatencyResults.isEmpty() && !workspace.isCloudBenchmarking) {
               Text(
                 text = "Tests TCP/443 handshake RTT against ${CloudToolsEngine.regionsFor(provider).size} major ${provider.shortName} regions.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
             } else {
-              val maxRtt = (latencyResults.mapNotNull { it.latencyMs }.maxOrNull() ?: 200L).coerceAtLeast(50L)
-              latencyResults.forEach { res ->
+              val maxRtt = (workspace.cloudLatencyResults.mapNotNull { it.latencyMs }.maxOrNull() ?: 200L).coerceAtLeast(50L)
+              workspace.cloudLatencyResults.forEach { res ->
                 val ms = res.latencyMs
                 val barColor =
                   when {
@@ -210,13 +194,12 @@ fun CloudToolsScreen(
           }
         }
 
-        // Cloud VPC / Subnet Capacity Calculator
         SectionHeader("${provider.shortName} VPC / Subnet Planner")
         SysCard {
           Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
-              value = cidrInput,
-              onValueChange = { cidrInput = it },
+              value = workspace.cloudCidr,
+              onValueChange = { workspace.cloudCidr = it },
               label = { Text("Subnet CIDR (e.g. 10.10.0.0/24)") },
               singleLine = true,
               textStyle = MonoCodeStyle,
@@ -241,8 +224,8 @@ fun CloudToolsScreen(
         SysCard {
           Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
-              value = projectOrGroup,
-              onValueChange = { projectOrGroup = it },
+              value = workspace.cloudProject,
+              onValueChange = { workspace.cloudProject = it },
               label = {
                 Text(
                   when (provider) {
@@ -258,16 +241,16 @@ fun CloudToolsScreen(
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               OutlinedTextField(
-                value = regionInput,
-                onValueChange = { regionInput = it },
+                value = workspace.cloudRegion,
+                onValueChange = { workspace.cloudRegion = it },
                 label = { Text("Region") },
                 singleLine = true,
                 textStyle = MonoCodeStyle,
                 modifier = Modifier.weight(1f),
               )
               OutlinedTextField(
-                value = resourceInput,
-                onValueChange = { resourceInput = it },
+                value = workspace.cloudResource,
+                onValueChange = { workspace.cloudResource = it },
                 label = { Text("VM / Cluster / Bucket") },
                 singleLine = true,
                 textStyle = MonoCodeStyle,
@@ -284,13 +267,5 @@ fun CloudToolsScreen(
         Spacer(modifier = Modifier.height(24.dp))
       },
     )
-  }
-}
-
-@Preview(showBackground = true)
-@Composable
-private fun CloudToolsScreenPreview() {
-  SysKnifeTheme(themeMode = ThemeMode.LIGHT) {
-    CloudToolsScreen(initialProvider = CloudProvider.GCP, onBack = {})
   }
 }

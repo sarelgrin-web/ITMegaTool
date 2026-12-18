@@ -3,6 +3,7 @@ package com.sysknife.app.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -32,19 +34,20 @@ import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Domain
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Lan
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.NetworkPing
 import androidx.compose.material.icons.filled.Radar
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -53,6 +56,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,6 +70,7 @@ import com.sysknife.app.CloudToolsRoute
 import com.sysknife.app.DashboardRoute
 import com.sysknife.app.DnsRoute
 import com.sysknife.app.EncodersRoute
+import com.sysknife.app.HackingRoute
 import com.sysknife.app.LocalDomainRoute
 import com.sysknife.app.NetworkScannerRoute
 import com.sysknife.app.PingRoute
@@ -74,8 +80,10 @@ import com.sysknife.app.RemoteConsoleRoute
 import com.sysknife.app.RemoteRoute
 import com.sysknife.app.SettingsRoute
 import com.sysknife.app.SubnetRoute
+import com.sysknife.app.WifiScannerRoute
 import com.sysknife.app.domain.CloudProvider
 import com.sysknife.app.ui.domaintools.LocalDomainMode
+import com.sysknife.app.ui.theme.LocalHoloTokens
 
 object AdaptiveLayoutRules {
   const val EXPANDED_LANDSCAPE_MIN_WIDTH_DP = 600
@@ -102,33 +110,48 @@ private data class SidebarCategory(
 fun AdaptiveQuarterScaffold(
   activeRoute: NavKey,
   savedHostCount: Int,
+  activeConsoleCount: Int,
   localIpLabel: String,
   onSelectSection: (NavKey) -> Unit,
   content: @Composable (isExpandedLandscape: Boolean) -> Unit,
 ) {
-  BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-    val isExpandedLandscape =
-      AdaptiveLayoutRules.useQuarterSplitLayout(
-        widthDp = maxWidth.value.toInt(),
-        heightDp = maxHeight.value.toInt(),
-      )
+  val holo = LocalHoloTokens.current
 
-    if (!isExpandedLandscape) {
-      content(false)
-    } else {
-      Row(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        SectionsSidebarPane(
-          activeRoute = activeRoute,
-          savedHostCount = savedHostCount,
-          localIpLabel = localIpLabel,
-          onSelectSection = onSelectSection,
-          modifier = Modifier.weight(1f).fillMaxHeight(),
+  HoloNebulaBackground {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+      val isExpandedLandscape =
+        AdaptiveLayoutRules.useQuarterSplitLayout(
+          widthDp = maxWidth.value.toInt(),
+          heightDp = maxHeight.value.toInt(),
         )
 
-        VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+      if (!isExpandedLandscape) {
+        content(false)
+      } else {
+        Row(modifier = Modifier.fillMaxSize()) {
+          // Left 1/4: Holo-Console Glass Sidebar
+          SectionsSidebarPane(
+            activeRoute = activeRoute,
+            savedHostCount = savedHostCount,
+            activeConsoleCount = activeConsoleCount,
+            localIpLabel = localIpLabel,
+            onSelectSection = onSelectSection,
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+          )
 
-        Box(modifier = Modifier.weight(3f).fillMaxHeight()) {
-          content(true)
+          // Luminous vertical cyan-to-violet hairline divider
+          Box(
+            modifier =
+              Modifier
+                .width(1.dp)
+                .fillMaxHeight()
+                .background(Brush.verticalGradient(listOf(holo.accentCyan.copy(alpha = 0.65f), holo.accentViolet.copy(alpha = 0.65f)))),
+          )
+
+          // Right 3/4: Active Screen Content
+          Box(modifier = Modifier.weight(3f).fillMaxHeight()) {
+            content(true)
+          }
         }
       }
     }
@@ -139,12 +162,14 @@ fun AdaptiveQuarterScaffold(
 private fun SectionsSidebarPane(
   activeRoute: NavKey,
   savedHostCount: Int,
+  activeConsoleCount: Int,
   localIpLabel: String,
   onSelectSection: (NavKey) -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val holo = LocalHoloTokens.current
   val categories =
-    remember(savedHostCount) {
+    remember(savedHostCount, activeConsoleCount) {
       listOf(
         SidebarCategory(
           title = "Remote Control",
@@ -154,7 +179,12 @@ private fun SectionsSidebarPane(
                 if (savedHostCount > 0) "Remote & Hosts ($savedHostCount)" else "Remote & Hosts",
                 Icons.Default.DesktopWindows,
                 RemoteRoute(),
-              ) { it is RemoteRoute || it is RemoteConsoleRoute },
+              ) { it is RemoteRoute },
+              SectionNavItem(
+                if (activeConsoleCount > 0) "Active Consoles ($activeConsoleCount)" else "SSH / Telnet Console",
+                Icons.Default.Hub,
+                RemoteConsoleRoute(protocolName = "SSH", host = "", port = 22),
+              ) { it is RemoteConsoleRoute },
             ),
         ),
         SidebarCategory(
@@ -189,10 +219,26 @@ private fun SectionsSidebarPane(
           items =
             listOf(
               SectionNavItem("Network Scanner", Icons.Default.Lan, NetworkScannerRoute) { it is NetworkScannerRoute },
+              SectionNavItem("Wi-Fi Scanner", Icons.Default.Wifi, WifiScannerRoute) { it is WifiScannerRoute },
               SectionNavItem("Subnet / CIDR", Icons.Default.Calculate, SubnetRoute()) { it is SubnetRoute },
               SectionNavItem("Ping Monitor", Icons.Default.NetworkPing, PingRoute()) { it is PingRoute },
               SectionNavItem("DNS Toolkit", Icons.Default.Dns, DnsRoute()) { it is DnsRoute },
               SectionNavItem("Port Scanner", Icons.Default.Radar, PortScanRoute()) { it is PortScanRoute },
+            ),
+        ),
+        SidebarCategory(
+          title = "Hacking",
+          items =
+            listOf(
+              SectionNavItem("Web Security & Recon", Icons.Default.Security, HackingRoute("WEB_RECON")) {
+                it is HackingRoute && it.initialMode == "WEB_RECON"
+              },
+              SectionNavItem("JWT & Hash Lab", Icons.Default.Shield, HackingRoute("JWT_HASH")) {
+                it is HackingRoute && it.initialMode == "JWT_HASH"
+              },
+              SectionNavItem("TLS & Hardening", Icons.Default.Lock, HackingRoute("TLS_AUDIT")) {
+                it is HackingRoute && it.initialMode == "TLS_AUDIT"
+              },
             ),
         ),
         SidebarCategory(
@@ -213,164 +259,200 @@ private fun SectionsSidebarPane(
       )
     }
 
-  // All categories default to closed (false)
+  // All sidebar categories start closed by default
   val expandedState = remember { mutableStateMapOf<String, Boolean>() }
 
-  Surface(
-    modifier = modifier,
-    color = MaterialTheme.colorScheme.surface,
+  Column(
+    modifier =
+      modifier
+        .background(holo.sidebarSurface)
+        .statusBarsPadding()
+        .navigationBarsPadding()
+        .padding(horizontal = 12.dp, vertical = 14.dp),
   ) {
-    Column(
-      modifier =
-        Modifier
-          .fillMaxSize()
-          .statusBarsPadding()
-          .navigationBarsPadding()
-          .padding(horizontal = 10.dp, vertical = 12.dp),
+    // Holo-Console Brand Header
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
     ) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+      Box(
+        contentAlignment = Alignment.Center,
+        modifier =
+          Modifier
+            .size(34.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(holo.activePillFill)
+            .border(1.dp, holo.borderGradient, RoundedCornerShape(10.dp)),
       ) {
         Icon(
-          imageVector = Icons.Default.Terminal,
+          imageVector = Icons.Default.Hub,
           contentDescription = null,
-          tint = MaterialTheme.colorScheme.primary,
-          modifier = Modifier.size(22.dp),
+          tint = holo.accentCyan,
+          modifier = Modifier.size(20.dp),
         )
-        Spacer(modifier = Modifier.width(8.dp))
-        Column {
-          Text(
-            text = "ITMegaTool",
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+      }
+      Spacer(modifier = Modifier.width(10.dp))
+      Column {
+        Text(
+          text = "ITMegaTool",
+          style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text = localIpLabel,
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+
+    Spacer(modifier = Modifier.height(12.dp))
+
+    // Glowing Top-Level Overview Pill
+    HoloSidebarPillRow(
+      title = "Overview",
+      icon = Icons.Default.Dashboard,
+      selected = activeRoute is DashboardRoute,
+      showStatusDot = true,
+      onClick = { onSelectSection(DashboardRoute) },
+    )
+
+    Spacer(modifier = Modifier.height(10.dp))
+    HoloGradientDivider()
+    Spacer(modifier = Modifier.height(8.dp))
+
+    // Collapsible Sidebar Categories with Indented Child Lists
+    Column(
+      modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+      verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+      categories.forEach { category ->
+        val expanded = expandedState[category.title] ?: false
+        val triangleRotation by animateFloatAsState(if (expanded) 0f else -90f, label = "sidebar-triangle")
+
+        Row(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .clip(RoundedCornerShape(10.dp))
+              .clickable { expandedState[category.title] = !expanded }
+              .padding(horizontal = 6.dp, vertical = 8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(
+            imageVector = Icons.Default.ArrowDropDown,
+            contentDescription = if (expanded) "Collapse ${category.title}" else "Expand ${category.title}",
+            tint = holo.accentCyan,
+            modifier = Modifier.size(22.dp).rotate(triangleRotation),
           )
+          Spacer(modifier = Modifier.width(4.dp))
           Text(
-            text = localIpLabel,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            text = category.title,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
         }
-      }
 
-      Spacer(modifier = Modifier.height(8.dp))
-
-      SidebarPillRow(
-        title = "Overview",
-        icon = Icons.Default.Dashboard,
-        selected = activeRoute is DashboardRoute,
-        onClick = { onSelectSection(DashboardRoute) },
-      )
-
-      Spacer(modifier = Modifier.height(6.dp))
-      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-      Spacer(modifier = Modifier.height(6.dp))
-
-      Column(
-        modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-      ) {
-        categories.forEach { category ->
-          val expanded = expandedState[category.title] ?: false
-          val triangleRotation by animateFloatAsState(if (expanded) 0f else -90f, label = "sidebar-triangle")
-
-          Row(
+        AnimatedVisibility(visible = expanded) {
+          // Clearly indented child list beneath category header
+          Column(
             modifier =
               Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .clickable { expandedState[category.title] = !expanded }
-                .padding(horizontal = 6.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .padding(start = 22.dp, top = 2.dp, bottom = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
           ) {
-            Icon(
-              imageVector = Icons.Default.ArrowDropDown,
-              contentDescription = if (expanded) "Collapse ${category.title}" else "Expand ${category.title}",
-              tint = MaterialTheme.colorScheme.primary,
-              modifier = Modifier.size(22.dp).rotate(triangleRotation),
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(
-              text = category.title,
-              fontSize = 14.sp,
-              fontWeight = FontWeight.Bold,
-              color = MaterialTheme.colorScheme.onSurface,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
-
-          AnimatedVisibility(visible = expanded) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-              category.items.forEach { item ->
-                SidebarPillRow(
-                  title = item.title,
-                  icon = item.icon,
-                  selected = item.matches(activeRoute),
-                  onClick = { onSelectSection(item.route) },
-                )
-              }
+            category.items.forEach { item ->
+              HoloSidebarPillRow(
+                title = item.title,
+                icon = item.icon,
+                selected = item.matches(activeRoute),
+                showStatusDot = false,
+                onClick = { onSelectSection(item.route) },
+              )
             }
           }
         }
       }
-
-      // Standalone Settings item outside all categories
-      HorizontalDivider(
-        color = MaterialTheme.colorScheme.outlineVariant,
-        modifier = Modifier.padding(vertical = 8.dp),
-      )
-      SidebarPillRow(
-        title = "Settings",
-        icon = Icons.Default.Settings,
-        selected = activeRoute is SettingsRoute,
-        onClick = { onSelectSection(SettingsRoute) },
-      )
     }
+
+    // Standalone Settings pinned outside all categories
+    Spacer(modifier = Modifier.height(8.dp))
+    HoloGradientDivider()
+    Spacer(modifier = Modifier.height(8.dp))
+    HoloSidebarPillRow(
+      title = "Settings",
+      icon = Icons.Default.Settings,
+      selected = activeRoute is SettingsRoute,
+      showStatusDot = false,
+      onClick = { onSelectSection(SettingsRoute) },
+    )
   }
 }
 
 @Composable
-private fun SidebarPillRow(
+private fun HoloSidebarPillRow(
   title: String,
   icon: ImageVector,
   selected: Boolean,
+  showStatusDot: Boolean,
   onClick: () -> Unit,
 ) {
-  val bgColor =
-    if (selected) MaterialTheme.colorScheme.primaryContainer
-    else MaterialTheme.colorScheme.surface
-  val contentColor =
-    if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-    else MaterialTheme.colorScheme.onSurface
+  val holo = LocalHoloTokens.current
+  val shape = RoundedCornerShape(14.dp)
 
-  Row(
-    modifier =
+  val rowModifier =
+    if (selected) {
       Modifier
         .fillMaxWidth()
-        .clip(RoundedCornerShape(24.dp))
-        .background(bgColor)
+        .clip(shape)
+        .background(holo.activePillFill)
+        .border(1.2.dp, holo.activePillGradient, shape)
         .clickable(onClick = onClick)
-        .padding(horizontal = 12.dp, vertical = 9.dp),
+        .padding(horizontal = 12.dp, vertical = 9.dp)
+    } else {
+      Modifier
+        .fillMaxWidth()
+        .clip(shape)
+        .clickable(onClick = onClick)
+        .padding(horizontal = 12.dp, vertical = 8.dp)
+    }
+
+  Row(
+    modifier = rowModifier,
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    Icon(
-      imageVector = icon,
-      contentDescription = null,
-      tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.size(18.dp),
-    )
-    Spacer(modifier = Modifier.width(10.dp))
+    if (showStatusDot && selected) {
+      Box(
+        modifier =
+          Modifier
+            .size(7.dp)
+            .clip(CircleShape)
+            .background(holo.accentCyan),
+      )
+      Spacer(modifier = Modifier.width(10.dp))
+    } else {
+      Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = if (selected) holo.accentCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(17.dp),
+      )
+      Spacer(modifier = Modifier.width(10.dp))
+    }
     Text(
       text = title,
       style =
         MaterialTheme.typography.bodyMedium.copy(
           fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
         ),
-      color = contentColor,
+      color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
     )

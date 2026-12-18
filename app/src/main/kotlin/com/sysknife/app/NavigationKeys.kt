@@ -35,6 +35,10 @@ data class RemoteConsoleRoute(
 
 @Serializable data object NetworkScannerRoute : NavKey
 
+@Serializable data object WifiScannerRoute : NavKey
+
+@Serializable data class HackingRoute(val initialMode: String = "WEB_RECON") : NavKey
+
 @Serializable data object ChmodRoute : NavKey
 
 @Serializable data class SubnetRoute(val initialIp: String = "192.168.1.10", val initialPrefix: Int = 24) : NavKey

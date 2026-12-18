@@ -42,8 +42,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.sysknife.app.domain.SubnetCalculator
+import androidx.compose.runtime.LaunchedEffect
+import com.sysknife.app.ui.WorkspaceViewModel
 import com.sysknife.app.ui.components.AdaptiveTwoPaneContent
 import com.sysknife.app.ui.components.KeyValueRow
+import com.sysknife.app.ui.components.NewTaskActionButton
 import com.sysknife.app.ui.components.SectionHeader
 import com.sysknife.app.ui.components.SysCard
 import com.sysknife.app.ui.components.ToolTopBar
@@ -57,6 +60,7 @@ import kotlin.math.roundToInt
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SubnetScreen(
+  workspace: WorkspaceViewModel,
   initialIp: String,
   initialPrefix: Int,
   showBackButton: Boolean = true,
@@ -65,12 +69,16 @@ fun SubnetScreen(
   onScanHost: (String) -> Unit,
 ) {
   val context = LocalContext.current
-  var ipInput by remember(initialIp) { mutableStateOf(initialIp.ifBlank { "192.168.1.10" }) }
-  var prefix by remember(initialPrefix) { mutableIntStateOf(initialPrefix.coerceIn(0, 32)) }
+  LaunchedEffect(initialIp, initialPrefix) {
+    workspace.initSubnetIfEmpty(initialIp, initialPrefix)
+  }
 
-  val subnet = remember(ipInput, prefix) { SubnetCalculator.calculate(ipInput, prefix) }
+  val subnet = remember(workspace.subnetIpInput, workspace.subnetPrefix) {
+    SubnetCalculator.calculate(workspace.subnetIpInput, workspace.subnetPrefix)
+  }
 
   Scaffold(
+    containerColor = androidx.compose.ui.graphics.Color.Transparent,
     topBar = {
       ToolTopBar(
         title = "IPv4 Subnet / CIDR",
@@ -78,6 +86,7 @@ fun SubnetScreen(
         showBackButton = showBackButton,
         onBack = onBack,
         actions = {
+          NewTaskActionButton(onClick = { workspace.newSubnetTask(initialIp, initialPrefix) })
           if (subnet != null) {
             IconButton(
               onClick = { copyToClipboard(context, "Subnet Markdown", subnet.toMarkdownSummary()) },
@@ -95,8 +104,8 @@ fun SubnetScreen(
         SysCard(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
           Column(modifier = Modifier.padding(16.dp)) {
             OutlinedTextField(
-              value = ipInput,
-              onValueChange = { ipInput = it },
+              value = workspace.subnetIpInput,
+              onValueChange = { workspace.subnetIpInput = it },
               label = { Text("IPv4 Address") },
               placeholder = { Text("192.168.1.10") },
               isError = subnet == null,
@@ -115,15 +124,15 @@ fun SubnetScreen(
             ) {
               Text(text = "CIDR Prefix", style = MaterialTheme.typography.labelLarge)
               Text(
-                text = "/$prefix",
+                text = "/${workspace.subnetPrefix}",
                 style = MonoLargeStyle.copy(fontSize = 22.sp),
                 color = MaterialTheme.colorScheme.primary,
               )
             }
 
             Slider(
-              value = prefix.toFloat(),
-              onValueChange = { prefix = it.roundToInt() },
+              value = workspace.subnetPrefix.toFloat(),
+              onValueChange = { workspace.subnetPrefix = it.roundToInt() },
               valueRange = 0f..32f,
               steps = 31,
             )
@@ -134,7 +143,7 @@ fun SubnetScreen(
             ) {
               listOf(8, 16, 22, 24, 25, 26, 28, 30, 31, 32).forEach { commonPrefix ->
                 AssistChip(
-                  onClick = { prefix = commonPrefix },
+                  onClick = { workspace.subnetPrefix = commonPrefix },
                   label = { Text("/$commonPrefix", style = MonoCodeStyle) },
                 )
               }
@@ -220,6 +229,7 @@ private val Int.sp
 private fun SubnetScreenPreview() {
   SysKnifeTheme(darkTheme = true) {
     SubnetScreen(
+      workspace = WorkspaceViewModel(),
       initialIp = "10.20.30.45",
       initialPrefix = 24,
       onBack = {},

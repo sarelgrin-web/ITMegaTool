@@ -33,26 +33,21 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import com.sysknife.app.domain.DcPortCheck
-import com.sysknife.app.domain.DomainSrvEntry
 import com.sysknife.app.domain.LocalDomainEngine
 import com.sysknife.app.domain.NetworkInfoProvider
-import com.sysknife.app.domain.ThemeMode
-import com.sysknife.app.domain.TlsCertInfo
+import com.sysknife.app.ui.WorkspaceViewModel
 import com.sysknife.app.ui.components.AdaptiveTwoPaneContent
 import com.sysknife.app.ui.components.CopyableCommandRow
 import com.sysknife.app.ui.components.KeyValueRow
+import com.sysknife.app.ui.components.NewTaskActionButton
 import com.sysknife.app.ui.components.SectionHeader
 import com.sysknife.app.ui.components.SysCard
 import com.sysknife.app.ui.components.ToolTopBar
@@ -61,8 +56,6 @@ import com.sysknife.app.ui.theme.GoogleAmberText
 import com.sysknife.app.ui.theme.GoogleGreen
 import com.sysknife.app.ui.theme.GoogleRed
 import com.sysknife.app.ui.theme.MonoCodeStyle
-import com.sysknife.app.ui.theme.SysKnifeTheme
-import kotlinx.coroutines.launch
 
 enum class LocalDomainMode(val label: String) {
   AD_DISCOVERY("AD & DC Health"),
@@ -72,33 +65,27 @@ enum class LocalDomainMode(val label: String) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LocalDomainScreen(
+  workspace: WorkspaceViewModel,
   initialMode: LocalDomainMode = LocalDomainMode.AD_DISCOVERY,
   defaultDnsServer: String = "1.1.1.1",
   showBackButton: Boolean = true,
   onBack: () -> Unit,
 ) {
   val context = LocalContext.current
-  val scope = rememberCoroutineScope()
   val localDns = remember { NetworkInfoProvider.readSnapshot(context).dnsServers.firstOrNull() ?: defaultDnsServer }
 
-  var mode by remember(initialMode) { mutableStateOf(initialMode) }
-  var domainInput by remember { mutableStateOf("corp.local") }
-  var dnsServerInput by remember { mutableStateOf(localDns) }
-  var dcHostInput by remember { mutableStateOf(localDns) }
-  var tlsPortInput by remember { mutableStateOf("636") }
+  LaunchedEffect(localDns, initialMode) {
+    workspace.initLocalDomainDnsIfEmpty(localDns)
+    workspace.localDomainMode = initialMode
+  }
 
-  var isDiscovering by remember { mutableStateOf(false) }
-  var srvResults by remember { mutableStateOf<List<DomainSrvEntry>>(emptyList()) }
-
-  var isCheckingDc by remember { mutableStateOf(false) }
-  var dcChecks by remember { mutableStateOf<List<DcPortCheck>>(emptyList()) }
-
-  var isInspectingTls by remember { mutableStateOf(false) }
-  var certInfo by remember { mutableStateOf<TlsCertInfo?>(null) }
-
-  val adminCommands = remember(domainInput, dcHostInput) { LocalDomainEngine.buildAdminCommands(domainInput, dcHostInput) }
+  val adminCommands =
+    remember(workspace.localDomainInput, workspace.localDomainDcHost) {
+      LocalDomainEngine.buildAdminCommands(workspace.localDomainInput, workspace.localDomainDcHost)
+    }
 
   Scaffold(
+    containerColor = Color.Transparent,
     topBar = {
       ToolTopBar(
         title = "Local Domains & AD",
@@ -106,7 +93,8 @@ fun LocalDomainScreen(
         showBackButton = showBackButton,
         onBack = onBack,
         actions = {
-          certInfo?.takeIf { it.error == null }?.let { cert ->
+          NewTaskActionButton(onClick = { workspace.newLocalDomainTask(localDns) })
+          workspace.localDomainCertInfo?.takeIf { it.error == null }?.let { cert ->
             IconButton(onClick = { copyToClipboard(context, "TLS Cert Report", cert.toMarkdownReport()) }) {
               Icon(Icons.Default.ContentCopy, contentDescription = "Copy TLS Report")
             }
@@ -121,8 +109,8 @@ fun LocalDomainScreen(
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
           LocalDomainMode.entries.forEachIndexed { idx, item ->
             SegmentedButton(
-              selected = mode == item,
-              onClick = { mode = item },
+              selected = workspace.localDomainMode == item,
+              onClick = { workspace.localDomainMode = item },
               shape = SegmentedButtonDefaults.itemShape(idx, LocalDomainMode.entries.size),
             ) {
               Text(item.label, maxLines = 1)
@@ -130,23 +118,23 @@ fun LocalDomainScreen(
           }
         }
 
-        if (mode == LocalDomainMode.AD_DISCOVERY) {
+        if (workspace.localDomainMode == LocalDomainMode.AD_DISCOVERY) {
           SectionHeader("Active Directory / Domain Discovery")
-          SysCard(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
+          SysCard {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
               OutlinedTextField(
-                value = domainInput,
-                onValueChange = { domainInput = it },
+                value = workspace.localDomainInput,
+                onValueChange = { workspace.localDomainInput = it },
                 label = { Text("Local AD Domain (FQDN)") },
                 placeholder = { Text("corp.contoso.local") },
                 singleLine = true,
                 textStyle = MonoCodeStyle,
-                supportingText = { Text("Base DN: ${LocalDomainEngine.domainToBaseDn(domainInput)}") },
+                supportingText = { Text("Base DN: ${LocalDomainEngine.domainToBaseDn(workspace.localDomainInput)}") },
                 modifier = Modifier.fillMaxWidth(),
               )
               OutlinedTextField(
-                value = dnsServerInput,
-                onValueChange = { dnsServerInput = it },
+                value = workspace.localDomainDnsServer,
+                onValueChange = { workspace.localDomainDnsServer = it },
                 label = { Text("Local DNS / Domain Controller IP") },
                 singleLine = true,
                 textStyle = MonoCodeStyle,
@@ -154,18 +142,11 @@ fun LocalDomainScreen(
               )
               Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
-                  onClick = {
-                    if (isDiscovering) return@Button
-                    isDiscovering = true
-                    scope.launch {
-                      srvResults = LocalDomainEngine.discoverDomainSrv(domainInput, dnsServerInput)
-                      isDiscovering = false
-                    }
-                  },
-                  enabled = !isDiscovering && domainInput.isNotBlank(),
+                  onClick = { workspace.runLocalDomainSrv() },
+                  enabled = !workspace.isLocalDomainDiscovering && workspace.localDomainInput.isNotBlank(),
                   modifier = Modifier.weight(1f),
                 ) {
-                  if (isDiscovering) {
+                  if (workspace.isLocalDomainDiscovering) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                   } else {
                     Icon(Icons.Default.Dns, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -175,19 +156,11 @@ fun LocalDomainScreen(
                 }
 
                 FilledTonalButton(
-                  onClick = {
-                    if (isCheckingDc) return@FilledTonalButton
-                    dcHostInput = dnsServerInput
-                    isCheckingDc = true
-                    scope.launch {
-                      dcChecks = LocalDomainEngine.checkDomainControllerPorts(dnsServerInput)
-                      isCheckingDc = false
-                    }
-                  },
-                  enabled = !isCheckingDc && dnsServerInput.isNotBlank(),
+                  onClick = { workspace.runLocalDomainDcHealth() },
+                  enabled = !workspace.isLocalDomainCheckingDc && workspace.localDomainDnsServer.isNotBlank(),
                   modifier = Modifier.weight(1f),
                 ) {
-                  if (isCheckingDc) {
+                  if (workspace.isLocalDomainCheckingDc) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                   } else {
                     Icon(Icons.Default.HealthAndSafety, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -199,9 +172,9 @@ fun LocalDomainScreen(
             }
           }
 
-          if (srvResults.isNotEmpty()) {
+          if (workspace.localDomainSrvResults.isNotEmpty()) {
             SectionHeader("AD SRV Records")
-            srvResults.forEach { entry ->
+            workspace.localDomainSrvResults.forEach { entry ->
               SysCard {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                   Row(
@@ -229,20 +202,20 @@ fun LocalDomainScreen(
           }
         } else {
           SectionHeader("LDAPS / Enterprise TLS Inspector")
-          SysCard(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
+          SysCard {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
               Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
-                  value = dcHostInput,
-                  onValueChange = { dcHostInput = it },
+                  value = workspace.localDomainDcHost,
+                  onValueChange = { workspace.localDomainDcHost = it },
                   label = { Text("DC / Server Host or IP") },
                   singleLine = true,
                   textStyle = MonoCodeStyle,
                   modifier = Modifier.weight(2f),
                 )
                 OutlinedTextField(
-                  value = tlsPortInput,
-                  onValueChange = { tlsPortInput = it.filter { c -> c.isDigit() }.take(5) },
+                  value = workspace.localDomainTlsPort,
+                  onValueChange = { workspace.localDomainTlsPort = it.filter { c -> c.isDigit() }.take(5) },
                   label = { Text("Port") },
                   singleLine = true,
                   textStyle = MonoCodeStyle,
@@ -252,35 +225,27 @@ fun LocalDomainScreen(
 
               FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("636" to "LDAPS", "3269" to "GC-SSL", "5986" to "WinRM-S", "443" to "HTTPS").forEach { (port, label) ->
-                  AssistChip(onClick = { tlsPortInput = port }, label = { Text("$label ($port)") })
+                  AssistChip(onClick = { workspace.localDomainTlsPort = port }, label = { Text("$label ($port)") })
                 }
               }
 
               Button(
-                onClick = {
-                  if (isInspectingTls) return@Button
-                  val p = tlsPortInput.toIntOrNull()?.coerceIn(1, 65535) ?: 636
-                  isInspectingTls = true
-                  scope.launch {
-                    certInfo = LocalDomainEngine.inspectTlsCertificate(dcHostInput, p)
-                    isInspectingTls = false
-                  }
-                },
-                enabled = !isInspectingTls && dcHostInput.isNotBlank(),
+                onClick = { workspace.runLocalDomainTlsInspect() },
+                enabled = !workspace.isLocalDomainInspectingTls && workspace.localDomainDcHost.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
               ) {
-                if (isInspectingTls) {
+                if (workspace.isLocalDomainInspectingTls) {
                   CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                 } else {
                   Icon(Icons.Default.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp))
                 }
                 Spacer(modifier = Modifier.width(6.dp))
-                Text(if (isInspectingTls) "Inspecting TLS..." else "Inspect TLS Certificate")
+                Text(if (workspace.isLocalDomainInspectingTls) "Inspecting TLS..." else "Inspect TLS Certificate")
               }
             }
           }
 
-          certInfo?.let { cert ->
+          workspace.localDomainCertInfo?.let { cert ->
             SectionHeader("Certificate Details")
             if (cert.error != null) {
               SysCard(borderColor = GoogleRed.copy(alpha = 0.5f)) {
@@ -319,11 +284,11 @@ fun LocalDomainScreen(
         }
       },
       secondary = {
-        if (dcChecks.isNotEmpty()) {
-          SectionHeader("Domain Controller Port Matrix ($dcHostInput)")
+        if (workspace.localDomainDcChecks.isNotEmpty()) {
+          SectionHeader("Domain Controller Port Matrix (${workspace.localDomainDcHost})")
           SysCard {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-              dcChecks.forEach { check ->
+              workspace.localDomainDcChecks.forEach { check ->
                 Row(
                   modifier = Modifier.fillMaxWidth(),
                   horizontalArrangement = Arrangement.SpaceBetween,
@@ -363,13 +328,5 @@ fun LocalDomainScreen(
         Spacer(modifier = Modifier.height(24.dp))
       },
     )
-  }
-}
-
-@Preview(showBackground = true)
-@Composable
-private fun LocalDomainScreenPreview() {
-  SysKnifeTheme(themeMode = ThemeMode.LIGHT) {
-    LocalDomainScreen(onBack = {})
   }
 }

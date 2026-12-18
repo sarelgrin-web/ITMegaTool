@@ -11,8 +11,8 @@ import com.sysknife.app.domain.AppSettings
 import com.sysknife.app.domain.CloudProvider
 import com.sysknife.app.domain.NetworkInfoProvider
 import com.sysknife.app.domain.RemoteProtocol
-import com.sysknife.app.domain.RemoteSecurityMode
 import com.sysknife.app.domain.SavedHost
+import com.sysknife.app.ui.WorkspaceViewModel
 import com.sysknife.app.ui.chmod.ChmodScreen
 import com.sysknife.app.ui.cloud.CloudToolsScreen
 import com.sysknife.app.ui.components.AdaptiveQuarterScaffold
@@ -21,6 +21,7 @@ import com.sysknife.app.ui.dns.DnsScreen
 import com.sysknife.app.ui.domaintools.LocalDomainMode
 import com.sysknife.app.ui.domaintools.LocalDomainScreen
 import com.sysknife.app.ui.encoders.EncodersScreen
+import com.sysknife.app.ui.hacking.HackingToolsScreen
 import com.sysknife.app.ui.ping.PingScreen
 import com.sysknife.app.ui.portscan.PortScanScreen
 import com.sysknife.app.ui.reference.ReferenceScreen
@@ -29,9 +30,11 @@ import com.sysknife.app.ui.remote.RemoteScreen
 import com.sysknife.app.ui.scanner.NetworkScannerScreen
 import com.sysknife.app.ui.settings.SettingsScreen
 import com.sysknife.app.ui.subnet.SubnetScreen
+import com.sysknife.app.ui.wifi.WifiScannerScreen
 
 @Composable
 fun MainNavigation(
+  workspace: WorkspaceViewModel,
   settings: AppSettings,
   savedHosts: List<SavedHost>,
   onUpdateSettings: (AppSettings) -> Unit,
@@ -62,6 +65,7 @@ fun MainNavigation(
   AdaptiveQuarterScaffold(
     activeRoute = activeRoute,
     savedHostCount = savedHosts.size,
+    activeConsoleCount = workspace.remoteSessions.size,
     localIpLabel = "${localSnapshot.primaryIpv4}/${localSnapshot.primaryPrefix}",
     onSelectSection = ::selectTopLevelSection,
   ) { isExpandedLandscape ->
@@ -75,8 +79,12 @@ fun MainNavigation(
           entry<DashboardRoute> {
             DashboardScreen(
               savedHostCount = savedHosts.size,
+              activeConsoleCount = workspace.remoteSessions.size,
               isExpandedLandscape = isExpandedLandscape,
               onOpenSettings = { backStack.add(SettingsRoute) },
+              onResumeConsoles = {
+                backStack.add(RemoteConsoleRoute(protocolName = "SSH", host = "", port = 22))
+              },
               onNavigate = { route -> backStack.add(route) },
             )
           }
@@ -91,6 +99,7 @@ fun MainNavigation(
           }
           entry<CloudToolsRoute> { key ->
             CloudToolsScreen(
+              workspace = workspace,
               initialProvider = CloudProvider.fromName(key.providerName),
               showBackButton = showTopLevelBack,
               onBack = { backStack.removeLastOrNull() },
@@ -100,6 +109,7 @@ fun MainNavigation(
             val mode =
               LocalDomainMode.entries.firstOrNull { it.name == key.modeName } ?: LocalDomainMode.AD_DISCOVERY
             LocalDomainScreen(
+              workspace = workspace,
               initialMode = mode,
               defaultDnsServer = settings.defaultDnsServer,
               showBackButton = showTopLevelBack,
@@ -109,6 +119,7 @@ fun MainNavigation(
           entry<RemoteRoute> { key ->
             val proto = key.prefillProtocolName.takeIf { it.isNotBlank() }?.let { RemoteProtocol.fromName(it) }
             RemoteScreen(
+              workspace = workspace,
               hosts = savedHosts,
               prefillAddress = key.prefillAddress,
               prefillProtocol = proto,
@@ -116,7 +127,8 @@ fun MainNavigation(
               onSaveHost = onSaveHost,
               onDeleteHost = onDeleteHost,
               onToggleFavorite = onToggleFavoriteHost,
-              onOpenConsole = { hostObj ->
+              onOpenConsole = { hostObj, forceNew ->
+                workspace.openSessionForHost(hostObj, forceNew = forceNew)
                 backStack.add(
                   RemoteConsoleRoute(
                     hostId = hostObj.id,
@@ -128,29 +140,31 @@ fun MainNavigation(
                   ),
                 )
               },
+              onResumeSession = { sessionId ->
+                workspace.selectRemoteSession(sessionId)
+                backStack.add(RemoteConsoleRoute(protocolName = "SSH", host = "", port = 22))
+              },
+              onNewBlankSession = { protocol ->
+                workspace.createNewRemoteSession(protocol)
+                backStack.add(RemoteConsoleRoute(protocolName = protocol.name, host = "", port = protocol.defaultPort))
+              },
               onPingHost = { host -> backStack.add(PingRoute(host)) },
               onScanHost = { host -> backStack.add(PortScanRoute(host)) },
               onBack = { backStack.removeLastOrNull() },
             )
           }
-          entry<RemoteConsoleRoute> { key ->
-            val savedMatch = savedHosts.firstOrNull { it.id == key.hostId }
+          entry<RemoteConsoleRoute> {
             RemoteConsoleScreen(
-              protocol = RemoteProtocol.fromName(key.protocolName),
-              initialHost = key.host,
-              initialPort = key.port,
-              initialUsername = key.username,
-              initialSecurityMode = savedMatch?.securityMode ?: RemoteSecurityMode.fromName(key.securityModeName),
-              initialPrivateKeyPem = savedMatch?.privateKeyPem ?: "",
-              initialPinnedFingerprint = savedMatch?.pinnedFingerprint ?: "",
-              initialStrictCertVerify = savedMatch?.strictCertVerify ?: true,
+              workspace = workspace,
               onBack = { backStack.removeLastOrNull() },
             )
           }
           entry<NetworkScannerRoute> {
             NetworkScannerScreen(
+              workspace = workspace,
               scanTimeoutMs = settings.scanTimeoutMs,
               scanConcurrency = settings.scanConcurrency,
+              defaultDnsServer = settings.defaultDnsServer,
               showBackButton = showTopLevelBack,
               onSaveToHosts = onSaveHost,
               onOpenRemote = { address, protocol ->
@@ -161,14 +175,34 @@ fun MainNavigation(
               onBack = { backStack.removeLastOrNull() },
             )
           }
+          entry<WifiScannerRoute> {
+            WifiScannerScreen(
+              workspace = workspace,
+              showBackButton = showTopLevelBack,
+              onBack = { backStack.removeLastOrNull() },
+            )
+          }
+          entry<HackingRoute> { key ->
+            HackingToolsScreen(
+              workspace = workspace,
+              initialModeKey = key.initialMode,
+              defaultDnsServer = settings.defaultDnsServer,
+              showBackButton = showTopLevelBack,
+              onPingHost = { host -> backStack.add(PingRoute(host)) },
+              onScanHost = { host -> backStack.add(PortScanRoute(host)) },
+              onBack = { backStack.removeLastOrNull() },
+            )
+          }
           entry<ChmodRoute> {
             ChmodScreen(
+              workspace = workspace,
               showBackButton = showTopLevelBack,
               onBack = { backStack.removeLastOrNull() },
             )
           }
           entry<SubnetRoute> { key ->
             SubnetScreen(
+              workspace = workspace,
               initialIp = key.initialIp,
               initialPrefix = key.initialPrefix,
               showBackButton = showTopLevelBack,
@@ -179,6 +213,7 @@ fun MainNavigation(
           }
           entry<PingRoute> { key ->
             PingScreen(
+              workspace = workspace,
               initialHost = key.initialHost,
               showBackButton = showTopLevelBack,
               onBack = { backStack.removeLastOrNull() },
@@ -188,6 +223,7 @@ fun MainNavigation(
           }
           entry<DnsRoute> { key ->
             DnsScreen(
+              workspace = workspace,
               initialDomain = key.initialDomain,
               defaultDnsServer = settings.defaultDnsServer,
               showBackButton = showTopLevelBack,
@@ -198,6 +234,7 @@ fun MainNavigation(
           }
           entry<PortScanRoute> { key ->
             PortScanScreen(
+              workspace = workspace,
               initialHost = key.initialHost,
               showBackButton = showTopLevelBack,
               onBack = { backStack.removeLastOrNull() },
@@ -205,6 +242,7 @@ fun MainNavigation(
           }
           entry<EncodersRoute> {
             EncodersScreen(
+              workspace = workspace,
               showBackButton = showTopLevelBack,
               onBack = { backStack.removeLastOrNull() },
             )

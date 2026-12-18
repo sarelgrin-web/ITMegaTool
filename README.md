@@ -5,7 +5,7 @@
 ## Download APK
 
 A prebuilt installable Android APK is included in this repository:
-- [`releases/ITMegaTool-v1.3.apk`](releases/ITMegaTool-v1.3.apk)
+- [`releases/ITMegaTool-v1.5.apk`](releases/ITMegaTool-v1.5.apk)
 
 > **Requirements:** Android 8.0 (API 26) or higher.
 
@@ -13,10 +13,19 @@ A prebuilt installable Android APK is included in this repository:
 
 ## Features
 
-### Google Material 3 (GS) Design & Adaptive Layout
-- **Google-style Light-First UI**: Clean Google Blue (`#1A73E8`), crisp cards, pill navigation, and Light / Dark / Auto theme switcher in Settings
-- **Collapsible Categories**: Every tool category collapses and expands smoothly with an animated triangle (`▸` / `▾`) in both Phone Dashboard and Tablet/Foldable Sidebar
-- **1/4 Sections + 3/4 Content Landscape Shell**: Preserves the phone UI on phones and switches to a 4-quarter split workspace across all screens on foldables and tablets in landscape
+### Persistent Tasks & Multi-Session Remote Consoles
+- **Session & Task Persistence**: Leaving any tool (SSH/Telnet console, Network Scan, Ping loop, Port Scan, DNS, Chmod, Cloud, Local Domains) keeps your work and live connections running in the background so you can return anytime
+- **Multi-Tab SSH & Telnet Consoles**: Open and run multiple concurrent SSH/Telnet sessions side-by-side with live status indicators and `+ New` tab controls
+- **One-Tap `New` Reset**: Every tool features a top-bar `+ New` button to start a fresh task on demand
+
+### Ping (`-l`, `-t`) & DNS-Enriched Network Scanner
+- **Advanced Ping Options**: Choose `-l` payload packet sizes (`32B`–`1472B` MTU or custom) and toggle `-t` infinite loop with a dedicated **End Ping Loop** button
+- **DNS Name Discovery**: Network Scanner performs direct local PTR reverse DNS lookups + fallback resolution and prominently shows each discovered device's DNS name in results and CSV/JSON/Markdown exports
+
+### Holo-Console / Nebula Glass Design & Adaptive Layout
+- **Futuristic Holo-Console UI (Light & Dark)**: Ambient nebula glow, translucent frosted glass surfaces, luminous cyan-to-violet gradient hairlines, and Light / Dark / Auto theme switcher in Settings
+- **Open Glass Tool Buttons on Main View**: Instant one-tap access to every tool with large glowing icons and frameless local telemetry readout (IP, hostname, DNS, vertical quick actions)
+- **1/4 Indented Collapsible Sidebar + 3/4 Content Landscape Shell**: Preserves the phone UI on phones and switches to a 4-quarter split workspace across all screens on foldables and tablets in landscape, with collapsible sidebar categories (closed by default, indented sub-items) and standalone Settings
 
 ### Cloud Computing (AWS, Azure, Google Cloud)
 - **Live Regional Latency Benchmark**: Concurrent TCP/443 RTT tests against official AWS, Azure, and Google Cloud (GCP) regions
@@ -34,8 +43,14 @@ A prebuilt installable Android APK is included in this repository:
 - **Built-in Live SSH & Telnet Consoles**: Real interactive SSH (`JSch`) and Telnet/TLS terminal with quick keys and transcript export
 
 ### Network Discovery & Diagnostics
+- **Wi-Fi Network Scanner**: Discovers nearby 2.4 / 5 / 6 GHz access points with detailed telemetry — SSID (including hidden AP detection), BSSID & OUI vendor lookup, RSSI (dBm + % quality), channel & width (20–320 MHz), Wi-Fi 4/5/6/6E/7 standard, security protocol (WPA3-SAE, WPA2/WPA3, Enterprise, WEP, Open, OWE) + WPS warning, channel congestion breakdown, band/risk filters, and CSV/JSON/Markdown export
 - **Scoped Network Scanner**: Scan auto-detected local subnet, custom **CIDR block**, or **IP range**; discovers live hosts, reverse DNS hostnames, MAC addresses & OUI vendor lookup, latency, open ports/services, and inferred device types
 - **One-Tap Export & Chaining**: Export scan results as **CSV**, **JSON**, or **Markdown** files/clipboard, or save any discovered device straight into Remote Host Manager
+
+### Hacking & Security Auditing Lab
+- **Web Security & Recon**: Live HTTP Security Header Auditor (A+ to F grade across HSTS, CSP, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy, CORS & version headers), standard web hygiene endpoint discovery (`/robots.txt`, `/.well-known/security.txt`, OIDC/JWKS, health), and infrastructure subdomain DNS lookup
+- **JWT & Hash Lab**: Fully offline JWT Decoder & Security Auditor (`alg: none`, empty signature, expiration, HMAC warnings), Cryptographic Hash Format & Posture Identifier (MD5, NTLM, SHA-1/256/384/512, bcrypt, Argon2, Linux crypt), and Password Entropy & Policy Resilience Estimator
+- **TLS & Hardening Audit**: Live TLS/SSL handshake & certificate posture inspector (flags legacy TLS 1.0/1.1, weak/CBC ciphers, certificate expiry, SANs, SHA-256 pin) plus copyable security auditing & host hardening CLI reference (`openssl`, `curl`, `dig`, `ss`, `sshd -T`, `ufw`, `certbot`)
 
 ### Settings & Appearance
 - **Theme Switcher**: Choose **Light** (default), **Dark** (OLED), or **Auto (System)**

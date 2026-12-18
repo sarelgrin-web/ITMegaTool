@@ -74,7 +74,16 @@ import com.sysknife.app.domain.RemoteProtocol
 import com.sysknife.app.domain.RemoteSecurityMode
 import com.sysknife.app.domain.SavedHost
 import com.sysknife.app.domain.ThemeMode
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.Close
+import com.sysknife.app.ui.WorkspaceViewModel
+import com.sysknife.app.ui.components.NewTaskActionButton
 import com.sysknife.app.ui.components.SectionHeader
+import com.sysknife.app.ui.theme.HoloEmerald
+import com.sysknife.app.ui.theme.LocalHoloTokens
 import com.sysknife.app.ui.components.SysCard
 import com.sysknife.app.ui.components.ToolTopBar
 import com.sysknife.app.ui.components.copyToClipboard
@@ -89,6 +98,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RemoteScreen(
+  workspace: WorkspaceViewModel,
   hosts: List<SavedHost>,
   prefillAddress: String,
   prefillProtocol: RemoteProtocol?,
@@ -96,7 +106,9 @@ fun RemoteScreen(
   onSaveHost: (SavedHost) -> Unit,
   onDeleteHost: (String) -> Unit,
   onToggleFavorite: (String) -> Unit,
-  onOpenConsole: (SavedHost) -> Unit,
+  onOpenConsole: (SavedHost, forceNew: Boolean) -> Unit,
+  onResumeSession: (String) -> Unit,
+  onNewBlankSession: (RemoteProtocol) -> Unit,
   onPingHost: (String) -> Unit,
   onScanHost: (String) -> Unit,
   onBack: () -> Unit,
@@ -149,9 +161,9 @@ fun RemoteScreen(
     }
   }
 
-  fun connectHost(host: SavedHost) {
+  fun connectHost(host: SavedHost, forceNew: Boolean = false) {
     if (host.protocol.supportsBuiltInConsole) {
-      onOpenConsole(host)
+      onOpenConsole(host, forceNew)
     } else {
       launchExternalProtocol(host)
     }
@@ -183,6 +195,7 @@ fun RemoteScreen(
     }
 
   Scaffold(
+    containerColor = androidx.compose.ui.graphics.Color.Transparent,
     topBar = {
       ToolTopBar(
         title = "Remote & Host Manager",
@@ -190,6 +203,10 @@ fun RemoteScreen(
         showBackButton = showBackButton,
         onBack = onBack,
         actions = {
+          NewTaskActionButton(
+            label = "New",
+            onClick = { onNewBlankSession(quickProtocol.takeIf { it.supportsBuiltInConsole } ?: RemoteProtocol.SSH) },
+          )
           if (hosts.isNotEmpty()) {
             IconButton(
               onClick = {
@@ -227,6 +244,79 @@ fun RemoteScreen(
           .padding(horizontal = 16.dp, vertical = 8.dp),
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+      // Active / Running Multi-Session Return Panel
+      if (workspace.remoteSessions.isNotEmpty()) {
+        item {
+          val holo = LocalHoloTokens.current
+          SysCard {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text(
+                  text = "Active Console Sessions (${workspace.remoteSessions.size})",
+                  style = MaterialTheme.typography.titleMedium,
+                )
+                AssistChip(
+                  onClick = { onNewBlankSession(RemoteProtocol.SSH) },
+                  leadingIcon = { Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp)) },
+                  label = { Text("New Tab") },
+                )
+              }
+              workspace.remoteSessions.forEach { sess ->
+                Row(
+                  modifier =
+                    Modifier
+                      .fillMaxWidth()
+                      .clickable { onResumeSession(sess.id) }
+                      .padding(vertical = 4.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Box(
+                      modifier =
+                        Modifier
+                          .size(9.dp)
+                          .background(
+                            color = if (sess.isConnected) HoloEmerald else holo.accentCyan,
+                            shape = CircleShape,
+                          ),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                      Text(
+                        text = sess.tabTitle,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                      )
+                      Text(
+                        text =
+                          if (sess.isConnected) "LIVE • Tap to return"
+                          else if (sess.isConnecting) "Connecting..."
+                          else "Idle • Tap to open",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (sess.isConnected) HoloEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+                    }
+                  }
+                  Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { onResumeSession(sess.id) }) { Text("Resume") }
+                    IconButton(
+                      onClick = { workspace.closeRemoteSession(sess.id) },
+                      modifier = Modifier.size(28.dp),
+                    ) {
+                      Icon(Icons.Default.Close, contentDescription = "Close session", modifier = Modifier.size(16.dp))
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
       item {
         SysCard(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
           Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -440,7 +530,8 @@ fun RemoteScreen(
           host = host,
           probeResult = probeResults[host.id],
           isProbing = probingIds[host.id] == true,
-          onConnect = { connectHost(host) },
+          onConnect = { connectHost(host, forceNew = false) },
+          onNewSession = { connectHost(host, forceNew = true) },
           onProbe = { probeHost(host) },
           onToggleFavorite = { onToggleFavorite(host.id) },
           onEdit = {
@@ -486,6 +577,7 @@ private fun HostInventoryCard(
   probeResult: RemoteProbeResult?,
   isProbing: Boolean,
   onConnect: () -> Unit,
+  onNewSession: () -> Unit,
   onProbe: () -> Unit,
   onToggleFavorite: () -> Unit,
   onEdit: () -> Unit,
@@ -621,6 +713,13 @@ private fun HostInventoryCard(
           )
           Spacer(modifier = Modifier.width(4.dp))
           Text(if (host.protocol.supportsBuiltInConsole) "Connect" else "Launch")
+        }
+        if (host.protocol.supportsBuiltInConsole) {
+          AssistChip(
+            onClick = onNewSession,
+            leadingIcon = { Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp)) },
+            label = { Text("New Tab") },
+          )
         }
         AssistChip(
           onClick = onProbe,
@@ -847,6 +946,7 @@ private fun AddEditHostDialog(
 private fun RemoteScreenPreview() {
   SysKnifeTheme(themeMode = ThemeMode.LIGHT) {
     RemoteScreen(
+      workspace = WorkspaceViewModel(),
       hosts =
         listOf(
           SavedHost(name = "Prod Linux Bastion", address = "10.0.1.10", protocol = RemoteProtocol.SSH, username = "admin", group = "Production", isFavorite = true, securityMode = RemoteSecurityMode.SSH_KEY),
@@ -857,7 +957,9 @@ private fun RemoteScreenPreview() {
       onSaveHost = {},
       onDeleteHost = {},
       onToggleFavorite = {},
-      onOpenConsole = {},
+      onOpenConsole = { _, _ -> },
+      onResumeSession = {},
+      onNewBlankSession = {},
       onPingHost = {},
       onScanHost = {},
       onBack = {},

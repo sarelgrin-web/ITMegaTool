@@ -63,6 +63,7 @@ fun ReferenceScreen(
     }
 
   Scaffold(
+    containerColor = androidx.compose.ui.graphics.Color.Transparent,
     topBar = {
       ToolTopBar(
         title = "Offline Cheat Sheets",

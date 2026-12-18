@@ -12,8 +12,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sysknife.app.domain.AppSettingsStore
 import com.sysknife.app.domain.HostRepository
+import com.sysknife.app.ui.WorkspaceViewModel
 import com.sysknife.app.ui.theme.SysKnifeTheme
 
 class MainActivity : ComponentActivity() {
@@ -25,6 +27,7 @@ class MainActivity : ComponentActivity() {
 
     enableEdgeToEdge()
     setContent {
+      val workspace: WorkspaceViewModel = viewModel()
       var settings by remember { mutableStateOf(settingsStore.load()) }
       var savedHosts by remember { mutableStateOf(hostRepository.loadHosts()) }
 
@@ -34,6 +37,7 @@ class MainActivity : ComponentActivity() {
           color = MaterialTheme.colorScheme.background,
         ) {
           MainNavigation(
+            workspace = workspace,
             settings = settings,
             savedHosts = savedHosts,
             onUpdateSettings = { updated ->
